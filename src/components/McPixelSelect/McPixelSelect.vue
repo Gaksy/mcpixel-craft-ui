@@ -98,50 +98,26 @@ function toggle() {
 
 function updatePanelPosition() {
   const trigger = triggerRef.value;
-  if (!trigger) return;
-  const rect = trigger.getBoundingClientRect();
-
-  /*
-   * 用「文档坐标 + position:absolute」而不是 fixed：
-   *   - fixed 的面板在触发器靠近视口底部时会被视口边缘截掉（看起来"只有一行"），
-   *     而且页面一滚就跟着跑 —— 之前还必须监听 scroll 去关面板，体验很差；
-   *   - absolute 挂在 body 上，坐标带滚动偏移，面板天然跟着页面滚动。
-   */
-  const style: Record<string, string> = {
-    position: "absolute",
-    left: `${Math.round(rect.left + window.scrollX)}px`,
-    top: `${Math.round(rect.bottom + window.scrollY + 2)}px`,
-    width: `${Math.round(rect.width)}px`,
-    height: "auto",
-    zIndex: "9999",
-    minWidth: "120px",
-  };
-  if (props.maxPanelHeight > 0) {
-    style.maxHeight = `${props.maxPanelHeight}px`;
-    style.overflowY = "auto";
-  } else {
-    style.maxHeight = "none";
-    style.overflowY = "visible";
-  }
-  panelStyle.value = style;
-}
-
-/** 渲染完了再看实际高度：下方放不下就整体挪到触发器上方 */
-function adjustDirection() {
-  const trigger = triggerRef.value;
   const panel = panelRef.value;
   if (!trigger || !panel) return;
-  const triggerRect = trigger.getBoundingClientRect();
-  const panelRect = panel.getBoundingClientRect();
-  const overflowsBottom = panelRect.bottom > window.innerHeight - 8;
-  if (!overflowsBottom) return;
-
-  const aboveTop = triggerRect.top - panelRect.height - 2;
-  const top = aboveTop > 8 ? aboveTop : window.innerHeight - panelRect.height - 8;
+  const rect = trigger.getBoundingClientRect();
+  if (!trigger.getClientRects().length || rect.bottom <= 0 || rect.top >= window.innerHeight) { close(); return; }
+  const margin = 8, gap = 2;
+  const below = Math.max(0, window.innerHeight - rect.bottom - gap - margin);
+  const above = Math.max(0, rect.top - gap - margin);
+  const desired = Math.min(props.maxPanelHeight > 0 ? props.maxPanelHeight : panel.scrollHeight, panel.scrollHeight);
+  const upwards = below < desired && above > below;
+  const height = Math.min(desired, upwards ? above : below);
+  const width = Math.min(Math.max(120, rect.width), window.innerWidth - margin * 2);
   panelStyle.value = {
-    ...panelStyle.value,
-    top: `${Math.round(Math.max(8, top) + window.scrollY)}px`,
+    position: 'fixed', left: `${Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin))}px`,
+    top: `${upwards ? rect.top - gap - height : rect.bottom + gap}px`, width: `${width}px`,
+    height: 'auto', maxHeight: `${height}px`, overflowY: 'auto', minWidth: '0', zIndex: '12500',
   };
+}
+function onViewportScroll(event: Event) {
+  if (panelRef.value?.contains(event.target as Node)) return;
+  updatePanelPosition();
 }
 
 function openPanel() {
@@ -152,9 +128,9 @@ function openPanel() {
   );
   nextTick(() => {
     updatePanelPosition();
-    adjustDirection();
     document.addEventListener("mousedown", onDocMouseDown, true);
     window.addEventListener("resize", updatePanelPosition);
+    window.addEventListener("scroll", onViewportScroll, true);
   });
 }
 
@@ -162,6 +138,7 @@ function close() {
   open.value = false;
   document.removeEventListener("mousedown", onDocMouseDown, true);
   window.removeEventListener("resize", updatePanelPosition);
+  window.removeEventListener("scroll", onViewportScroll, true);
 }
 
 function onDocMouseDown(event: MouseEvent) {
@@ -239,6 +216,7 @@ watch(
 onBeforeUnmount(() => {
   document.removeEventListener("mousedown", onDocMouseDown, true);
   window.removeEventListener("resize", updatePanelPosition);
+  window.removeEventListener("scroll", onViewportScroll, true);
 });
 </script>
 
