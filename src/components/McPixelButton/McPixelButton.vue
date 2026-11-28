@@ -340,6 +340,15 @@ const handleClick = (event: MouseEvent) =>
 .mc-pixel-button.mc-pixel-button-variant-danger:disabled {
   background: var(--mc-dungeons-orange-6);
 }
+/* A solid neutral surface keeps light-theme disabled labels readable for every variant. */
+.mc-pixel-button.mc-pixel-button-appearance-light:disabled {
+  background: var(--mc-core-grey-4, #6b6562);
+  color: var(--mc-core-grey-1, #ede5e2);
+  border-color: var(--mc-core-grey-5, #3d3938);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%);
+  text-shadow: none;
+  opacity: 1;
+}
 .mc-pixel-button:focus-visible {
   outline: 2px solid var(--mc-core-grey-6);
   outline-offset: 2px;

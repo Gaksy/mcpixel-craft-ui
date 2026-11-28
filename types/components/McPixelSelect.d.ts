@@ -3,9 +3,11 @@ import type { Variant, Size, State, Appearance } from "./CommonStyleEnum";
 
 /** 下拉选项：对象形式或字符串形式都行 */
 export interface McPixelSelectOption {
-    value: string | number;
+    value: any;
     label: string;
     disabled?: boolean;
+    group?: string;
+    groupKey?: string;
 }
 
 export interface McPixelSelectProps {
@@ -15,12 +17,19 @@ export interface McPixelSelectProps {
     size?: Size;
     state?: State;
     variant?: Variant;
-    modelValue?: string | number | null;
+    modelValue?: any;
     options?: McPixelSelectOption[] | string[];
     placeholder?: string;
     id?: string;
     name?: string;
     maxPanelHeight?: number;
+    multiple?: boolean;
+    ariaLabel?: string;
+    ariaLabelledby?: string;
+    ariaDescribedby?: string;
+    required?: boolean;
+    dataTestid?: string;
+    ariaInvalid?: string | boolean;
 }
 
 declare const McPixelSelect: DefineComponent<McPixelSelectProps>;

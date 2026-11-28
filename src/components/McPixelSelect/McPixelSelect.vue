@@ -1,316 +1,129 @@
 <script setup lang="ts">
-/**
- * McPixelSelect —— 像素风下拉选择。
- *
- * 为什么不用原生 <select>：原生下拉的弹出层由浏览器绘制，样式完全不可控
- * （深色模式下会闪白底、圆角、系统字体），跟组件库这套像素风格对不上。
- * 所以这里自己画一个：触发器 + 弹出面板，均按 appearance 取色。
- *
- * 支持：
- *  - v-model（string | number）
- *  - options：对象数组（{ value, label }）或字符串数组
- *  - 键盘：Enter / Space 展开，↑↓ 移动，Enter 选中，Esc 关闭
- *  - 点击空白关闭、选中项高亮、禁用态
- */
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+/** Pixel listbox shared by direct options and the native-option compatibility adapter. */
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue";
 import type { Variant, Size, State, Appearance } from "../CommonStyleEnum";
-
 defineOptions({ name: "McPixelSelect" });
-
-export interface SelectOption {
-  value: string | number;
-  label: string;
-  disabled?: boolean;
-}
-
+export interface SelectOption { value: any; label: string; disabled?: boolean; group?: string; groupKey?: string }
 interface Props {
-  appearance?: Appearance;
-  block?: boolean;
-  disabled?: boolean;
-  size?: Size;
-  state?: State;
-  variant?: Variant;
-  modelValue?: string | number | null;
-  /** 对象数组或字符串数组 */
-  options?: SelectOption[] | string[];
-  placeholder?: string;
-  id?: string;
-  name?: string;
-  /** 弹出面板最大高度（px） */
-  maxPanelHeight?: number;
+  appearance?: Appearance; block?: boolean; disabled?: boolean; size?: Size; state?: State; variant?: Variant;
+  modelValue?: any; options?: SelectOption[] | string[]; placeholder?: string; id?: string; name?: string;
+  maxPanelHeight?: number; multiple?: boolean; ariaLabel?: string; ariaLabelledby?: string; ariaDescribedby?: string; required?: boolean; dataTestid?: string; ariaInvalid?: string | boolean;
 }
-
-const props = withDefaults(defineProps<Props>(), {
-  appearance: "light",
-  block: false,
-  disabled: false,
-  size: "medium",
-  state: "general",
-  variant: "secondary",
-  modelValue: "",
-  options: () => [],
-  placeholder: "",
-  id: "",
-  name: "",
-  maxPanelHeight: 0,
-});
-
-const emit = defineEmits<{
-  (e: "update:modelValue", value: string | number): void;
-  (e: "change", value: string | number): void;
-}>();
-
-const open = ref(false);
-const activeIndex = ref(-1);
-const triggerRef = ref<HTMLButtonElement | null>(null);
-const rootRef = ref<HTMLElement | null>(null);
-const panelRef = ref<HTMLElement | null>(null);
-
-/**
- * 面板用 Teleport 挂到 body 上、按触发器的位置做 fixed 定位。
- *
- * 为什么：如果直接放在组件内部用 absolute，任何祖先只要有 overflow:hidden/auto
- * （卡片、滚动容器很常见）都会把面板裁掉 —— 表现就是「下拉框高度受限、要滚动
- * 才能看到其余选项」。挂到 body 后不再受祖先裁剪，同时按可视空间决定向上/向下弹。
- */
-const panelStyle = ref<Record<string, string>>({});
-
-/** 统一成 { value, label } */
-const normalized = computed<SelectOption[]>(() =>
-  (props.options ?? []).map((opt) =>
-    typeof opt === "string" ? { value: opt, label: opt } : opt,
-  ),
-);
-
-const selected = computed(() =>
-  normalized.value.find((opt) => opt.value === props.modelValue),
-);
-
-const displayLabel = computed(() => selected.value?.label ?? props.placeholder);
-
-const isBlock = computed(() => props.block);
-const isDisabled = computed(() => props.disabled);
-
-function toggle() {
-  if (isDisabled.value) return;
-  open.value ? close() : openPanel();
-}
-
-function updatePanelPosition() {
-  const trigger = triggerRef.value;
-  if (!trigger) return;
-  const rect = trigger.getBoundingClientRect();
-
-  /*
-   * 用「文档坐标 + position:absolute」而不是 fixed：
-   *   - fixed 的面板在触发器靠近视口底部时会被视口边缘截掉（看起来"只有一行"），
-   *     而且页面一滚就跟着跑 —— 之前还必须监听 scroll 去关面板，体验很差；
-   *   - absolute 挂在 body 上，坐标带滚动偏移，面板天然跟着页面滚动。
-   */
-  const style: Record<string, string> = {
-    position: "absolute",
-    left: `${Math.round(rect.left + window.scrollX)}px`,
-    top: `${Math.round(rect.bottom + window.scrollY + 2)}px`,
-    width: `${Math.round(rect.width)}px`,
-    height: "auto",
-    zIndex: "9999",
-    minWidth: "120px",
-  };
-  if (props.maxPanelHeight > 0) {
-    style.maxHeight = `${props.maxPanelHeight}px`;
-    style.overflowY = "auto";
-  } else {
-    style.maxHeight = "none";
-    style.overflowY = "visible";
-  }
-  panelStyle.value = style;
-}
-
-/** 渲染完了再看实际高度：下方放不下就整体挪到触发器上方 */
-function adjustDirection() {
-  const trigger = triggerRef.value;
-  const panel = panelRef.value;
-  if (!trigger || !panel) return;
-  const triggerRect = trigger.getBoundingClientRect();
-  const panelRect = panel.getBoundingClientRect();
-  const overflowsBottom = panelRect.bottom > window.innerHeight - 8;
-  if (!overflowsBottom) return;
-
-  const aboveTop = triggerRect.top - panelRect.height - 2;
-  const top = aboveTop > 8 ? aboveTop : window.innerHeight - panelRect.height - 8;
-  panelStyle.value = {
-    ...panelStyle.value,
-    top: `${Math.round(Math.max(8, top) + window.scrollY)}px`,
-  };
-}
-
-function openPanel() {
-  open.value = true;
-  activeIndex.value = Math.max(
-    0,
-    normalized.value.findIndex((opt) => opt.value === props.modelValue),
-  );
-  nextTick(() => {
-    updatePanelPosition();
-    adjustDirection();
-    document.addEventListener("mousedown", onDocMouseDown, true);
-    window.addEventListener("resize", updatePanelPosition);
+const props = withDefaults(defineProps<Props>(), {appearance: "light", block: false, disabled: false, size: "medium", state: "general",
+  variant: "secondary", modelValue: "", options: () => [], placeholder: "", id: "", name: "", maxPanelHeight: 320, multiple: false});
+const emit = defineEmits<{ (e: "update:modelValue", value: any): void; (e: "change", value: any): void }>();
+const open=ref(false), activeIndex=ref(-1);
+const triggerRef=ref<HTMLButtonElement|null>(null), rootRef=ref<HTMLElement|null>(null), panelRef=ref<HTMLElement|null>(null);
+const panelStyle=ref<Record<string,string>>({});
+const panelHost=shallowRef<string|Element>('body');
+const uid="mc-select-"+useId().replace(/[^a-zA-Z0-9_-]/g, "");
+const normalized=computed<SelectOption[]>(()=>(props.options??[]).map(opt=>typeof opt==="string"?{value:opt,label:opt}:opt));
+function equal(a:any,b:any) { return Object.is(a,b); }
+function isSelected(opt:SelectOption) { return props.multiple ? Array.isArray(props.modelValue)&&props.modelValue.some(v=>equal(v,opt.value)) : equal(opt.value,props.modelValue); }
+const selected=computed(()=>normalized.value.filter(isSelected));
+const displayLabel=computed(()=>selected.value.length?selected.value.map(o=>o.label).join(", "):props.placeholder);
+const groups=computed(()=>{
+  const out:{key:string;label?:string;items:{option:SelectOption;index:number}[]}[]=[];
+  normalized.value.forEach((option,index)=>{
+    const key=option.groupKey??option.group??"";
+    let last=out[out.length-1];
+    if(!last||last.key!==key) {last={key,label:option.group,items:[]};out.push(last);}
+    last.items.push({option,index});
   });
-}
-
-function close() {
-  open.value = false;
-  document.removeEventListener("mousedown", onDocMouseDown, true);
-  window.removeEventListener("resize", updatePanelPosition);
-}
-
-function onDocMouseDown(event: MouseEvent) {
-  const target = event.target as Node;
-  if (rootRef.value?.contains(target) || panelRef.value?.contains(target)) {
-    return;
-  }
-  close();
-}
-
-function pick(opt: SelectOption) {
-  if (opt.disabled) return;
-  emit("update:modelValue", opt.value);
-  emit("change", opt.value);
-  close();
-  triggerRef.value?.focus();
-}
-
-function move(delta: number) {
-  if (!normalized.value.length) return;
-  const max = normalized.value.length - 1;
-  let next = activeIndex.value + delta;
-  if (next < 0) next = max;
-  if (next > max) next = 0;
-  // 跳过禁用项
-  let guard = 0;
-  while (normalized.value[next]?.disabled && guard++ <= max) {
-    next += delta;
-    if (next < 0) next = max;
-    if (next > max) next = 0;
-  }
-  activeIndex.value = next;
-}
-
-function onKeydown(event: KeyboardEvent) {
-  if (isDisabled.value) return;
-  switch (event.key) {
-    case "Enter":
-    case " ":
-      event.preventDefault();
-      if (!open.value) {
-        openPanel();
-      } else if (normalized.value[activeIndex.value]) {
-        pick(normalized.value[activeIndex.value]);
-      }
-      break;
-    case "ArrowDown":
-      event.preventDefault();
-      if (!open.value) openPanel();
-      else move(1);
-      break;
-    case "ArrowUp":
-      event.preventDefault();
-      if (!open.value) openPanel();
-      else move(-1);
-      break;
-    case "Escape":
-      if (open.value) {
-        event.preventDefault();
-        close();
-      }
-      break;
-    case "Tab":
-      close();
-      break;
-  }
-}
-
-// 外部把 modelValue 改掉时，收起面板
-watch(
-  () => props.modelValue,
-  () => close(),
-);
-
-onBeforeUnmount(() => {
-  document.removeEventListener("mousedown", onDocMouseDown, true);
-  window.removeEventListener("resize", updatePanelPosition);
+  return out;
 });
+function updatePanelPosition() {
+  const trigger=triggerRef.value,panel=panelRef.value;if(!trigger||!panel)return;
+  const r=trigger.getBoundingClientRect(),below=Math.max(0,window.innerHeight-r.bottom-8),above=Math.max(0,r.top-8);
+  const width=Math.min(Math.max(120,r.width),window.innerWidth-16);
+  panel.style.width=`${width}px`;
+  const computed=getComputedStyle(panel),natural=panel.scrollHeight+parseFloat(computed.borderTopWidth||'0')+parseFloat(computed.borderBottomWidth||'0');
+  const up=below<Math.min(natural,props.maxPanelHeight||320)&&above>below;
+  const height=Math.max(0,Math.min(props.maxPanelHeight||320,up?above:below));
+  const actual=Math.min(natural,height);
+  const left=Math.max(8,Math.min(r.left,window.innerWidth-width-8)),top=up?Math.max(8,r.top-actual-2):r.bottom+2;
+  const style={position:"fixed",left:`${left}px`,top:`${top}px`,width:`${width}px`,maxHeight:`${height}px`,overflowY:"auto",zIndex:"10020",visibility:"visible",margin:"0"};
+  Object.assign(panel.style,style);
+  // Backdrop filters and native dialogs can establish a fixed-position containing block.
+  // Translate viewport coordinates into that block instead of assuming body coordinates.
+  const placed=panel.getBoundingClientRect();
+  style.left=`${left+(left-placed.left)}px`;style.top=`${top+(top-placed.top)}px`;
+  Object.assign(panel.style,style);panelStyle.value=style;
+}
+function scrollActive() { nextTick(()=>document.getElementById(`${uid}-option-${activeIndex.value}`)?.scrollIntoView({block:"nearest"})); }
+function firstEnabled(last=false) { const values=normalized.value; for(let i=last?values.length-1:0;last?i>=0:i<values.length;last?i--:i++)if(!values[i]?.disabled)return i;return -1; }
+function openPanel(last=false) {
+  if(props.disabled)return;panelHost.value=rootRef.value?.closest('dialog[open], .gk-mask')??'body';
+  panelStyle.value={position:'fixed',top:'0',left:'0',maxHeight:'0',overflow:'hidden',visibility:'hidden'};open.value=true;
+  const chosen=normalized.value.findIndex(o=>isSelected(o)&&!o.disabled);activeIndex.value=chosen>=0?chosen:firstEnabled(last);
+  nextTick(()=>{updatePanelPosition();scrollActive();document.addEventListener("mousedown",onDocMouseDown,true);window.addEventListener("resize",updatePanelPosition);window.addEventListener("scroll",onScroll,true);});
+}
+function close(){open.value=false;document.removeEventListener("mousedown",onDocMouseDown,true);window.removeEventListener("resize",updatePanelPosition);window.removeEventListener("scroll",onScroll,true);}
+function onScroll(event:Event){if(panelRef.value?.contains(event.target as Node))return;updatePanelPosition();}
+function onDocMouseDown(event:MouseEvent){const node=event.target as Node;if(!rootRef.value?.contains(node)&&!panelRef.value?.contains(node))close();}
+function toggle(){if(!props.disabled)open.value?close():openPanel();}
+function pick(opt:SelectOption){
+  if(props.disabled||opt.disabled)return;
+  const previous=Array.isArray(props.modelValue)?props.modelValue:[];
+  const value=props.multiple?(isSelected(opt)?previous.filter(v=>!equal(v,opt.value)):[...previous,opt.value]):opt.value;
+  emit("update:modelValue",value);emit("change",value);if(!props.multiple)close();triggerRef.value?.focus();
+}
+function move(delta:number){
+  const n=normalized.value.length;if(!n)return;
+  let index=activeIndex.value;
+  for(let i=0;i<n;i++){index=(index+delta+n)%n;if(!normalized.value[index]?.disabled){activeIndex.value=index;scrollActive();return;}}
+}
+let typeAhead="",typeTimer:ReturnType<typeof setTimeout>|undefined;
+function onKeydown(event:KeyboardEvent){
+  if(props.disabled)return;
+  switch(event.key){
+    case "Enter":case " ": event.preventDefault();if(!open.value)openPanel();else if(activeIndex.value>=0)pick(normalized.value[activeIndex.value]!);break;
+    case "ArrowDown":event.preventDefault();open.value?move(1):openPanel();break;
+    case "ArrowUp":event.preventDefault();open.value?move(-1):openPanel(true);break;
+    case "Home":case "End":event.preventDefault();if(!open.value)openPanel();activeIndex.value=firstEnabled(event.key==="End");scrollActive();break;
+    case "Escape":if(open.value){event.preventDefault();event.stopPropagation();close();}break;
+    case "Tab":close();break;
+    default:
+      if(event.key.length===1&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+        typeAhead+=event.key.toLocaleLowerCase();clearTimeout(typeTimer);typeTimer=setTimeout(()=>typeAhead="",700);
+        const index=normalized.value.findIndex(o=>!o.disabled&&o.label.toLocaleLowerCase().startsWith(typeAhead));
+        if(index>=0){if(!open.value)openPanel();activeIndex.value=index;scrollActive();}
+      }
+  }
+}
+watch(()=>props.modelValue,()=>{if(!props.multiple)close();},{deep:true});
+watch(()=>props.disabled,value=>{if(value)close();});
+watch(normalized,()=>{if(open.value){activeIndex.value=firstEnabled();nextTick(updatePanelPosition);}});
+onBeforeUnmount(()=>{close();clearTimeout(typeTimer);});
+defineExpose({focus:()=>triggerRef.value?.focus(),close});
 </script>
 
 <template>
-  <div
-    ref="rootRef"
-    class="mc-pixel-select"
-    :class="[
-      `mc-pixel-select-appearance-${appearance}`,
-      {
-        'mc-pixel-select-block': isBlock,
-        'mc-pixel-select-open': open,
-        'mc-pixel-select-disabled': isDisabled,
-      },
-    ]"
-  >
-    <button
-      ref="triggerRef"
-      :id="id"
-      :name="name"
-      type="button"
-      class="mc-pixel-select-trigger"
-      :class="[
-        `mc-pixel-select-size-${size}`,
-        `mc-pixel-select-variant-${variant}`,
-        `mc-pixel-select-state-${state}`,
-        `mc-pixel-select-appearance-${appearance}`,
-      ]"
-      :disabled="isDisabled"
-      role="combobox"
-      aria-haspopup="listbox"
-      :aria-expanded="open"
-      @click="toggle"
-      @keydown="onKeydown"
-    >
-      <span class="mc-pixel-select-label" :class="{ 'is-placeholder': !selected }">
-        {{ displayLabel }}
-      </span>
+  <div ref="rootRef" class="mc-pixel-select" :class="[`mc-pixel-select-appearance-${appearance}`,{'mc-pixel-select-block':block,'mc-pixel-select-open':open,'mc-pixel-select-disabled':disabled}]">
+    <button ref="triggerRef" :id="id" :name="name" type="button" class="mc-pixel-select-trigger"
+      :class="[`mc-pixel-select-size-${size}`,`mc-pixel-select-variant-${variant}`,`mc-pixel-select-state-${state}`,`mc-pixel-select-appearance-${appearance}`]"
+      :disabled="disabled" role="combobox" aria-haspopup="listbox" :aria-expanded="open" :aria-controls="uid"
+      :aria-activedescendant="open&&activeIndex>=0?`${uid}-option-${activeIndex}`:undefined"
+      :aria-label="ariaLabel" :aria-labelledby="ariaLabelledby" :aria-describedby="ariaDescribedby" :aria-required="required||undefined" :data-testid="dataTestid" :aria-invalid="ariaInvalid"
+      @click="toggle" @keydown="onKeydown">
+      <span class="mc-pixel-select-label" :class="{'is-placeholder':!selected.length}">{{ displayLabel }}</span>
       <span class="mc-pixel-select-caret" aria-hidden="true">▾</span>
     </button>
-
-    <!-- 面板挂到 body：不受卡片/滚动容器的 overflow 裁剪，高度按可视空间自适应 -->
-    <Teleport to="body">
-      <ul
-        v-if="open"
-        ref="panelRef"
-        class="mc-pixel-select-panel"
-        :class="[
-          `mc-pixel-select-appearance-${appearance}`,
-          `mc-pixel-select-size-${size}`,
-        ]"
-        :style="panelStyle"
-        role="listbox"
-      >
-      <li
-        v-for="(opt, index) in normalized"
-        :key="opt.value"
-        class="mc-pixel-select-option"
-        :class="{
-          'is-selected': opt.value === modelValue,
-          'is-active': index === activeIndex,
-          'is-disabled': opt.disabled,
-        }"
-        role="option"
-        :aria-selected="opt.value === modelValue"
-        @mouseenter="activeIndex = index"
-        @click="pick(opt)"
-      >
-        <span class="mc-pixel-select-check" aria-hidden="true">✓</span>
-        <span>{{ opt.label }}</span>
-      </li>
-        <li v-if="!normalized.length" class="mc-pixel-select-empty">—</li>
+    <Teleport :to="panelHost">
+      <ul v-if="open" :id="uid" ref="panelRef" class="mc-pixel-select-panel" :class="[`mc-pixel-select-appearance-${appearance}`,`mc-pixel-select-size-${size}`]"
+        :style="panelStyle" role="listbox" :aria-label="ariaLabel" :aria-labelledby="ariaLabelledby" :aria-multiselectable="multiple||undefined" @mousedown.prevent>
+        <li v-for="(group,g) in groups" :key="g" :role="group.label?'group':'presentation'" :aria-label="group.label" class="mc-pixel-select-group">
+          <div v-if="group.label" class="mc-pixel-select-group-label" aria-hidden="true">{{ group.label }}</div>
+          <ul role="presentation" class="mc-pixel-select-group-options">
+            <li v-for="entry in group.items" :key="entry.index" :id="`${uid}-option-${entry.index}`" class="mc-pixel-select-option"
+              :class="{'is-selected':isSelected(entry.option),'is-active':entry.index===activeIndex,'is-disabled':entry.option.disabled}"
+              role="option" :aria-selected="isSelected(entry.option)" :aria-disabled="entry.option.disabled||undefined"
+              @mouseenter="!entry.option.disabled&&(activeIndex=entry.index)" @click="pick(entry.option)">
+              <span class="mc-pixel-select-check" aria-hidden="true">✓</span><span>{{ entry.option.label }}</span>
+            </li>
+          </ul>
+        </li>
+        <li v-if="!normalized.length" class="mc-pixel-select-empty" role="presentation">—</li>
       </ul>
     </Teleport>
   </div>
@@ -563,4 +376,6 @@ onBeforeUnmount(() => {
   padding: 6px 8px;
   opacity: 0.6;
 }
+.mc-pixel-select-group-options { padding: 0; margin: 0; list-style: none; }
+.mc-pixel-select-group-label { padding: 8px 10px 4px; font-size: .85em; font-weight: bold; opacity: .7; }
 </style>
