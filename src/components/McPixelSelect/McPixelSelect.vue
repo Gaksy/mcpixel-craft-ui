@@ -34,7 +34,9 @@ const groups=computed(()=>{
 });
 function updatePanelPosition() {
   const trigger=triggerRef.value,panel=panelRef.value;if(!trigger||!panel)return;
-  const r=trigger.getBoundingClientRect(),below=Math.max(0,window.innerHeight-r.bottom-8),above=Math.max(0,r.top-8);
+  const r=trigger.getBoundingClientRect();
+  if(!trigger.getClientRects().length||r.bottom<=0||r.top>=window.innerHeight){close();return;}
+  const below=Math.max(0,window.innerHeight-r.bottom-8),above=Math.max(0,r.top-8);
   const width=Math.min(Math.max(120,r.width),window.innerWidth-16);
   panel.style.width=`${width}px`;
   const computed=getComputedStyle(panel),natural=panel.scrollHeight+parseFloat(computed.borderTopWidth||'0')+parseFloat(computed.borderBottomWidth||'0');
@@ -42,7 +44,7 @@ function updatePanelPosition() {
   const height=Math.max(0,Math.min(props.maxPanelHeight||320,up?above:below));
   const actual=Math.min(natural,height);
   const left=Math.max(8,Math.min(r.left,window.innerWidth-width-8)),top=up?Math.max(8,r.top-actual-2):r.bottom+2;
-  const style={position:"fixed",left:`${left}px`,top:`${top}px`,width:`${width}px`,maxHeight:`${height}px`,overflowY:"auto",zIndex:"10020",visibility:"visible",margin:"0"};
+  const style={position:"fixed",left:`${left}px`,top:`${top}px`,width:`${width}px`,maxHeight:`${height}px`,overflowY:"auto",zIndex:"12500",visibility:"visible",margin:"0"};
   Object.assign(panel.style,style);
   // Backdrop filters and native dialogs can establish a fixed-position containing block.
   // Translate viewport coordinates into that block instead of assuming body coordinates.
